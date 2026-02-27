@@ -1,0 +1,53 @@
+import asyncio
+import json
+from datetime import datetime
+from aiohttp import web
+
+class BinaryEngine:
+    def __init__(self):
+        self.history = []
+        self.last_sig = None
+        
+    def is_round(self, p):
+        r = p % 100
+        return min(r, 100-r) <= 50
+    
+    def add(self, o, h, l, c):
+        self.history.append({"o": o, "h": h, "l": l, "c": c, "t": datetime.utcnow()})
+        if len(self.history) > 100: self.history.pop(0)
+        
+        if len(self.history) < 3: return 0
+        
+        p = self.history[-2]
+        b = self.history[-3]
+        
+        if self.last_sig == p['t']: return 0
+        
+        bull = p['c']>p['o'] and b['c']<b['o'] and p['o']<=b['c'] and p['c']>=b['o'] and p['l']<=b['c'] and self.is_round(p['l'])
+        bear = p['c']<p['o'] and b['c']>b['o'] and p['o']>=b['c'] and p['c']<=b['o'] and p['h']>=b['c'] and self.is_round(p['h'])
+        
+        if bull: 
+            self.last_sig = p['t']
+            return 1
+        if bear: 
+            self.last_sig = p['t']
+            return -1
+        return 0
+
+engine = BinaryEngine()
+
+async def webhook(request):
+    data = await request.json()
+    engine.add(float(data['open']), float(data['high']), float(data['low']), float(data['close']))
+    sig = engine.add(float(data['open']), float(data['high']), float(data['low']), float(data['close']))
+    
+    if sig != 0:
+        print(f"{'BUY' if sig==1 else 'SELL'} SIGNAL @ {data['close']}")
+    
+    return web.json_response({"signal": sig})
+
+app = web.Application()
+app.router.add_post('/webhook', webhook)
+
+if __name__ == '__main__':
+    web.run_app(app, host='0.0.0.0', port=10000)
